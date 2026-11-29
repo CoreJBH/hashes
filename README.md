@@ -8,7 +8,7 @@
 Real mainnet headers, hashed on the phone. No account. No wallet. No seed.</p>
 
 <p align="center">
-  <img alt="Release v1.0.1" src="https://img.shields.io/badge/release-v1.0.1-00ff66?style=flat-square">
+  <img alt="Release v1.0.2" src="https://img.shields.io/badge/release-v1.0.2-00ff66?style=flat-square">
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square">
   <img alt="ABI arm64-v8a" src="https://img.shields.io/badge/ABI-arm64--v8a-38bdf8?style=flat-square">
   <img alt="SHA-256 ARMv8 crypto extensions" src="https://img.shields.io/badge/SHA--256-ARMv8%20crypto-00ff66?style=flat-square">
@@ -48,9 +48,9 @@ Play Services: the only thing it knows about you is the address you type or scan
 
 **Download.** Grab the current APK from
 [Releases](../../releases/latest) and install it (allow "install unknown apps"
-for the app you open it with). The `v1.0.1` release carries
-`hashes-v1.0.1-arm64-release.apk` and its `SHA256SUMS.txt`: 2,661,311 bytes,
-SHA-256 `563b964dd180d0c25d4da0c1ce03c601dcbf31d1fa9886d36d2f6acc74f53cc4`. Google
+for the app you open it with). The `v1.0.2` release carries
+`hashes-v1.0.2-arm64-release.apk` and its `SHA256SUMS.txt`: 2,677,695 bytes,
+SHA-256 `d2be72591bae597e193253f1d88631ead67f23b614fcd109daa159a73dc5b97d`. Google
 Play does not accept mainnet mining, so GitHub Releases and F-Droid are the
 distribution paths.
 
@@ -103,8 +103,12 @@ information.
   job being hashed, plus the network difficulty and the odds.
 - **Live hash stream**: the newest digests, a near miss (four or more leading
   zeros) inverted so it is visible at a glance, drawn down to the last line the
-  panel has room for. A row that has no digest yet is left blank instead of
-  being filled with zeros the device never produced.
+  panel has room for. TURBO pours up to three digests into each 60 fps frame
+  (about 186 lines a second) from the native core's eight-entry ring; COOL keeps
+  one line a frame. Every line is a digest the engine computed, taken above the
+  highest id already drawn, so nothing is drawn twice and nothing is synthetised.
+  A row that has no digest yet is left blank instead of being filled with zeros
+  the device never produced.
 - **Best shares**: `SESSION_BEST_SHARE` for this run, `ALL_TIME_BEST` across
   restarts, and `BLOCKS_FOUND` - the blocks this device's shares found and the
   pool accepted, with the height of the last one. An all-zero digest is never
@@ -159,9 +163,10 @@ extension. The built library carries `sha256h`/`sha256h2`/`sha256su` instruction
 and the portable code, and the shipped object files bear this out: only
 `sha256_arm64_crypto.c.o` contains a SHA-2 instruction.
 
-**No JNI call per hash.** Kotlin hands over a job, flips the mode, and reads eight
-counters about thirty times a second. The only locks on that path are over the
-current digest and the best digest.
+**No JNI call per hash.** Kotlin hands over a job, flips the mode, and reads the
+eight counters and the stream ring once a frame - 30 a second in COOL, 60 in
+TURBO - so a single poll can carry the three digests the frame draws. The only
+locks on that path are over the current digest, the best digest and the ring.
 
 ## Bridge contract
 
@@ -178,6 +183,7 @@ current digest and the best digest.
 | `nativePollCounters(out[8])` | state, hashes, nonce, threads, hash rate, best zero nibbles, flags, reserved |
 | `nativePollThreadHashes(out[8])` | Cumulative hashes per worker slot, and how many slots the mode runs |
 | `nativePollCurrentHash(out)` | The most recent digest, internal order |
+| `nativePollStreamHashes(sequences, digests, max)` | The last flushed digests, newest first, each with an id that only grows: what the live stream draws |
 | `nativePollBestHash(out)` | `Boolean`: best digest of the job written, or none yet |
 | `nativePollFoundHash(out)` | `Long`: nonce of the oldest found hash, or -1 |
 | `nativeVersion()` | Human-readable core version |
@@ -212,7 +218,7 @@ The session belongs to the process, not to the activity. Pressing
 `[ START / STOP MINER ]` starts `MINERFOREGROUNDSERVICE`, a `dataSync` foreground
 service that holds the pool socket and the worker set; the terminal only reads the
 session and turns it into frames. Going back to the home screen or into another
-app pauses the 30 fps polling and nothing else - the hash rate keeps counting,
+app pauses the frame polling and nothing else - the hash rate keeps counting,
 found shares keep being submitted, and the status-bar notification refreshes every
 second with `TURBO` when it is on, the link state, the live rate and the height.
 

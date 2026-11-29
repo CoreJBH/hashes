@@ -8,6 +8,7 @@
 Real mainnet headers, hashed on the phone. No account. No wallet. No seed.</p>
 
 <p align="center">
+  <img alt="Release v1.0.1" src="https://img.shields.io/badge/release-v1.0.1-00ff66?style=flat-square">
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square">
   <img alt="ABI arm64-v8a" src="https://img.shields.io/badge/ABI-arm64--v8a-38bdf8?style=flat-square">
   <img alt="SHA-256 ARMv8 crypto extensions" src="https://img.shields.io/badge/SHA--256-ARMv8%20crypto-00ff66?style=flat-square">
@@ -47,10 +48,11 @@ Play Services: the only thing it knows about you is the address you type or scan
 
 **Download.** Grab the current APK from
 [Releases](../../releases/latest) and install it (allow "install unknown apps"
-for the app you open it with). The `v1.0.0` release carries
-`hashes-v1.0.0-arm64-release.apk` next to its `SHA256SUMS.txt`. Google Play does
-not accept mainnet mining, so GitHub Releases and F-Droid are the distribution
-paths.
+for the app you open it with). The `v1.0.1` release carries
+`hashes-v1.0.1-arm64-release.apk` and its `SHA256SUMS.txt`: 2,661,311 bytes,
+SHA-256 `563b964dd180d0c25d4da0c1ce03c601dcbf31d1fa9886d36d2f6acc74f53cc4`. Google
+Play does not accept mainnet mining, so GitHub Releases and F-Droid are the
+distribution paths.
 
 Package `com.corejbh.hashes`, `minSdk` 26, `targetSdk` 36, `arm64-v8a` only.
 

@@ -25,6 +25,11 @@ class NativeMiningEngineTest {
         var bestPresent = false
         val workerHashes = longArrayOf(11, 22, 33, 44)
 
+        /** Recent digests the fake core hands out, newest first, with their ids. */
+        var streamDigests: List<ByteArray> = emptyList()
+        var streamSequences: List<Long> = emptyList()
+        var streamPolls = 0
+
         val counters = LongArray(NativeMinerBinding.Counter.SIZE)
         val hash = ByteArray(32) { 0x11 }
         val best = ByteArray(32) { 0x22 }
@@ -78,6 +83,16 @@ class NativeMiningEngineTest {
 
         override fun pollCurrentHash(out: ByteArray) {
             System.arraycopy(hash, 0, out, 0, 32)
+        }
+
+        override fun pollStreamHashes(digests: ByteArray, sequences: LongArray, max: Int): Int {
+            streamPolls += 1
+            val count = minOf(max, streamDigests.size, sequences.size)
+            for (index in 0 until count) {
+                streamDigests[index].copyInto(digests, index * 32)
+                sequences[index] = streamSequences[index]
+            }
+            return count
         }
 
         override fun pollBestHash(out: ByteArray): Boolean {
@@ -216,6 +231,49 @@ class NativeMiningEngineTest {
         assertFalse(engine.snapshot().running)
     }
 
+    @Test
+    fun `recent hashes come back newest first and only once`() {
+        val binding = FakeBinding()
+        binding.streamDigests = listOf(ByteArray(32) { 0x03 }, ByteArray(32) { 0x02 }, ByteArray(32) { 0x01 })
+        binding.streamSequences = listOf(103L, 102L, 101L)
+        val engine = NativeMiningEngine(binding)
+
+        assertEquals(listOf(0x03, 0x02, 0x01), engine.recentHashes(3).map { it[0].toInt() })
+        /* The same three entries again are hashes the screen already drew. */
+        assertTrue(engine.recentHashes(3).isEmpty())
+
+        /* One new digest arrived; only that one comes back. */
+        binding.streamDigests =
+            listOf(ByteArray(32) { 0x04 }, ByteArray(32) { 0x03 }, ByteArray(32) { 0x02 })
+        binding.streamSequences = listOf(104L, 103L, 102L)
+        val next = engine.recentHashes(3)
+        assertEquals(1, next.size)
+        assertEquals(0x04.toByte(), next.first()[0])
+    }
+
+    @Test
+    fun `the engine asks the core for no more digests than the frame wants`() {
+        val binding = FakeBinding()
+        val engine = NativeMiningEngine(binding)
+
+        engine.recentHashes(NativeMinerBinding.STREAM_SLOTS + 5)
+        assertEquals(1, binding.streamPolls)
+        assertEquals(0, engine.recentHashes(0).size)
+    }
+
+    @Test
+    fun `a recent hash is a copy the caller can keep`() {
+        val binding = FakeBinding()
+        binding.streamDigests = listOf(ByteArray(32) { 0x0b })
+        binding.streamSequences = listOf(7L)
+        val engine = NativeMiningEngine(binding)
+
+        val digest = engine.recentHashes(1).single()
+        digest.fill(0x7f)
+
+        assertEquals(0x0b.toByte(), binding.streamDigests.single()[0])
+    }
+
     /**
      * A binding that numbers every reading and reports how many calls were inside
      * it at once.
@@ -290,6 +348,9 @@ class NativeMiningEngineTest {
             widen()
             out.fill((generation % 128).toByte())
         }
+
+        override fun pollStreamHashes(digests: ByteArray, sequences: LongArray, max: Int): Int =
+            guarded { 0 }
 
         override fun pollBestHash(out: ByteArray): Boolean = guarded { false }
 

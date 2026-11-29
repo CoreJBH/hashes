@@ -60,6 +60,15 @@ interface NativeMinerBinding {
     /** Fills 32 bytes with the most recently hashed digest, internal order. */
     fun pollCurrentHash(out: ByteArray)
 
+    /**
+     * Fills up to [max] of the most recently flushed digests, newest first:
+     * [digests] receives max * 32 bytes and [sequences] one id per digest, in the
+     * same order. Returns how many were written (0 when nothing has been hashed
+     * yet). The ids keep counting across jobs, so a caller that remembers the
+     * highest one it has seen only takes the entries above it.
+     */
+    fun pollStreamHashes(digests: ByteArray, sequences: LongArray, max: Int): Int
+
     /** Fills 32 bytes with the best digest this session and returns true, or false when none. */
     fun pollBestHash(out: ByteArray): Boolean
 
@@ -94,5 +103,11 @@ interface NativeMinerBinding {
 
         /** Worker slots [pollThreadHashes] can fill: the native core's limit. */
         const val MAX_THREADS = 8
+
+        /** Digests [pollStreamHashes] can report in one call: the core's ring. */
+        const val STREAM_SLOTS = 8
+
+        /** Digest size [pollStreamHashes] writes one after another. */
+        const val DIGEST_SIZE = 32
     }
 }

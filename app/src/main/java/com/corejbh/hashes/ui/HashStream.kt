@@ -42,8 +42,12 @@ class HashStream(private val capacity: Int = DEFAULT_CAPACITY) {
          * Kept: the live stream panel draws as many lines as the screen has room
          * for, and a tall phone shows more than two dozen. A buffer shorter than
          * the panel left the tail of the panel with nothing real to draw.
+         *
+         * Six times the old 64, for the same reason: TURBO pours about six times
+         * as many lines a second, so 64 would have held a third of a second of
+         * history where the panel used to hold two.
          */
-        const val DEFAULT_CAPACITY = 64
+        const val DEFAULT_CAPACITY = 192
         const val HIGHLIGHT_ZEROS = 4
 
         /**

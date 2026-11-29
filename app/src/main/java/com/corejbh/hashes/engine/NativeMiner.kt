@@ -71,6 +71,13 @@ object NativeMiner {
 
     external fun nativePollCurrentHash(out: ByteArray)
 
+    /**
+     * Up to `max` of the most recently flushed digests, newest first: `sequences`
+     * receives one id per digest and `digests` max * 32 bytes in the same order.
+     * Returns how many were written.
+     */
+    external fun nativePollStreamHashes(sequences: LongArray, digests: ByteArray, max: Int): Int
+
     /** True when a best hash exists and was written to `out`. */
     external fun nativePollBestHash(out: ByteArray): Boolean
 

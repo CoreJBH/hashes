@@ -29,6 +29,7 @@ Java_com_corejbh_hashes_engine_NativeMiner_nativeStop
 Java_com_corejbh_hashes_engine_NativeMiner_nativePollCounters
 Java_com_corejbh_hashes_engine_NativeMiner_nativePollThreadHashes
 Java_com_corejbh_hashes_engine_NativeMiner_nativePollCurrentHash
+Java_com_corejbh_hashes_engine_NativeMiner_nativePollStreamHashes
 Java_com_corejbh_hashes_engine_NativeMiner_nativePollBestHash
 Java_com_corejbh_hashes_engine_NativeMiner_nativePollFoundHash
 Java_com_corejbh_hashes_engine_NativeMiner_nativeVersion
@@ -91,8 +92,9 @@ a few hundred milliseconds; the UI calls it on the main thread's frame boundary.
 
 ## Snapshots
 
-Kotlin polls about 30 times per second. Each poll must be a consistent read of an
-`std::atomic` snapshot; no method may block on the workers.
+Kotlin polls about 30 times per second in COOL and 60 times per second in TURBO.
+Each poll must be a consistent read of an `std::atomic` snapshot; no method may
+block on the workers.
 
 ### `nativePollCounters(jlongArray out)` - length 8
 
@@ -126,6 +128,22 @@ reporting a negative rate.
 The most recently hashed digest, internal (little-endian) order. May be any
 recent value; Kotlin reverses it for display.
 
+### `nativePollStreamHashes(jlongArray sequences, jbyteArray digests, jint max)` - returns `jint`
+
+Up to `max` of the most recently flushed digests, newest first, for the live hash
+stream. `sequences[i]` is an id that only grows, and `digests[i * 32 .. i * 32 +
+31]` is that digest in internal order. Returns how many entries were written (0
+when nothing has been hashed yet).
+
+Each worker publishes one digest per check interval, so in TURBO several real
+hashes exist between two frames; this call is how one frame gets more than the
+single newest one. The ids keep counting across jobs while a new job empties the
+ring, so Kotlin keeps the highest id it has seen and only draws the entries above
+it. That makes each line a hash the engine computed for the current header, and
+never the same digest twice when the ring has not moved. An implementation may
+keep fewer than `max` entries; the ring is 8 deep, and `max` is clamped to it.
+The newest entry is the digest `nativePollCurrentHash` reports.
+
 ### `nativePollBestHash(jbyteArray out)` - returns `jboolean`
 
 Best digest this job, internal order. Return false and leave the array alone when
@@ -145,8 +163,8 @@ Human-readable core version, shown in the settings sheet. It is not parsed.
 ## Threading and ownership
 
 - The core owns its threads. Kotlin never calls into the core per nonce; the only
-  cross-JNI traffic is one job per block, one mode change, and about 30 reads per
-  second.
+  cross-JNI traffic is one job per block, one mode change, and 30 (COOL) or 60
+  (TURBO) reads per second.
 - Buffers passed in are copied by the core or read under the JNI array lock
   before returning; Kotlin reuses its arrays between calls.
 - `target` is 32 bytes big-endian. A hash meets it when the digest read

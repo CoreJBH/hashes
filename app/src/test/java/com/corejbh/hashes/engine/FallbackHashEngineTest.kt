@@ -121,4 +121,25 @@ class FallbackHashEngineTest {
         assertTrue(snapshot.running)
         engine.close()
     }
+
+    @Test
+    fun `the fallback keeps real recent digests for the live stream`() {
+        val engine = FallbackHashEngine()
+        engine.setTurboMode(true)
+        engine.start(work(ByteArray(32)))
+        awaitHashes(engine, 100)
+        /* Stop first: a joined thread cannot publish while the two reads below
+         * are compared, so a second read really has nothing new. */
+        Thread.sleep(80)
+        engine.stop()
+
+        val recent = engine.recentHashes(FallbackHashEngine.STREAM_SLOTS)
+
+        assertTrue("the fallback published no digest: ${recent.size}", recent.any())
+        assertTrue(recent.size <= FallbackHashEngine.STREAM_SLOTS)
+        assertTrue(recent.all { it.size == 32 })
+        /* Handed out once: a second read without new work has nothing to add. */
+        assertTrue(engine.recentHashes(FallbackHashEngine.STREAM_SLOTS).isEmpty())
+        engine.close()
+    }
 }

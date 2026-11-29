@@ -61,7 +61,9 @@ class HashStreamTest {
          * the panel with nothing to draw. */
         assertTrue(HashStream.DEFAULT_CAPACITY >= 64)
         val stream = HashStream()
-        for (index in 0 until 80) stream.push(index.toString(16).padStart(64, 'a'))
+        for (index in 0 until HashStream.DEFAULT_CAPACITY + 40) {
+            stream.push(index.toString(16).padStart(64, 'a'))
+        }
         assertEquals(HashStream.DEFAULT_CAPACITY, stream.lines().size)
     }
 

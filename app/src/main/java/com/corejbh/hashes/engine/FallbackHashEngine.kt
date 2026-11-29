@@ -47,6 +47,17 @@ class FallbackHashEngine(
     private val found = LinkedBlockingQueue<FoundShare>(16)
     private var thread: Thread? = null
 
+    /**
+     * The fallback hashes on one thread, but it still keeps the last few digests
+     * it computed so a TURBO frame can carry more than one line. They are real
+     * digests of this job, read newest first, exactly as the native ring does.
+     */
+    private val streamLock = Any()
+    private val streamDigests = Array(STREAM_SLOTS) { ByteArray(32) }
+    private val streamSequences = LongArray(STREAM_SLOTS)
+    private var streamSequence = 0L
+    private var lastReadSequence = 0L
+
     private var lastRateNanos = 0L
     private var lastRateHashes = 0L
     private var smoothedRate = 0.0
@@ -60,6 +71,11 @@ class FallbackHashEngine(
         this.lastRateNanos = clockNanos()
         this.lastRateHashes = 0
         this.found.clear()
+        synchronized(streamLock) {
+            streamSequence = 0
+            lastReadSequence = 0
+            streamSequences.fill(0)
+        }
         synchronized(bestLock) {
             bestHash = null
             bestZeros = -1
@@ -126,6 +142,23 @@ class FallbackHashEngine(
 
     override fun takeFoundShare(): FoundShare? = found.poll()
 
+    override fun recentHashes(max: Int): List<ByteArray> {
+        if (max <= 0) return emptyList()
+        val wanted = minOf(max, STREAM_SLOTS)
+        synchronized(streamLock) {
+            val hashes = ArrayList<ByteArray>(wanted)
+            for (step in 0 until wanted) {
+                val sequence = streamSequence - step
+                if (sequence <= lastReadSequence) break
+                val slot = (sequence % STREAM_SLOTS).toInt()
+                if (streamSequences[slot] != sequence) break
+                hashes += streamDigests[slot].copyOf()
+                lastReadSequence = sequence
+            }
+            return hashes
+        }
+    }
+
     override fun close() {
         stop()
         work = null
@@ -184,9 +217,22 @@ class FallbackHashEngine(
                 }
                 nonce = localNonce
                 hashes = localHashes
+                /* The batch is over: its last digest joins the handful the live
+                 * stream can draw, so the very same hash the header panel shows
+                 * is the one at the top of the ring. */
+                if (count > 0) publishDigest(digest)
             }
 
             if (!turbo) sleepQuietly(COOL_SLEEP_MS)
+        }
+    }
+
+    private fun publishDigest(digest: ByteArray) {
+        synchronized(streamLock) {
+            streamSequence += 1
+            val slot = (streamSequence % STREAM_SLOTS).toInt()
+            System.arraycopy(digest, 0, streamDigests[slot], 0, 32)
+            streamSequences[slot] = streamSequence
         }
     }
 
@@ -225,6 +271,7 @@ class FallbackHashEngine(
         const val COOL_WINDOW_NANOS = 1_500_000L
         const val COOL_SLEEP_MS = 31L
         const val TURBO_WINDOW_NANOS = 20_000_000L
+        const val STREAM_SLOTS = 8
         private const val BATCH = 2_048
         private const val STOP_JOIN_MS = 600L
     }

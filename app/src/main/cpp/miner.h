@@ -59,6 +59,13 @@ public:
     static constexpr int kMaxThreads = 8;
     /** Found hashes kept for the poll; the oldest is dropped when it is full. */
     static constexpr size_t kFoundQueueSize = 8;
+    /**
+     * Digests kept for the live stream. Every worker publishes its digest once
+     * per check interval, so in TURBO the ring holds the last few hashes of the
+     * whole worker set and the screen can drain several real ones per frame
+     * instead of only the single most recent one.
+     */
+    static constexpr int kStreamSlots = 8;
 
     /* worker_limit 0 means the device's own limit (cores minus one, at most
      * eight); a test passes a number so the thread paths can be exercised on a
@@ -108,6 +115,17 @@ public:
     /* The most recently hashed digest, internal order. False when none yet. */
     bool current_hash(uint8_t out[HASHES_SHA256_DIGEST_SIZE]);
 
+    /*
+     * Up to `max` of the most recently flushed digests, newest first, for the
+     * live stream. `out_digests` receives max * HASHES_SHA256_DIGEST_SIZE bytes and
+     * `out_sequences` one id per digest; a caller that remembers the highest id it
+     * has seen only takes the ones above it, which is how a frame that arrives
+     * between two polls still shows the hashes of both. Entries are real flushed
+     * digests and are never synthesized; the ring starts empty at every new job.
+     * Returns how many digests were written (0 when nothing has been hashed).
+     */
+    int fill_stream_hashes(uint8_t *out_digests, int64_t *out_sequences, int max);
+
     /* The best digest of this job, internal order. False when none yet. */
     bool best_hash(uint8_t out[HASHES_SHA256_DIGEST_SIZE]);
 
@@ -131,6 +149,7 @@ private:
     void reset_job_counters();
     void flush_progress(uint64_t count, uint32_t last_nonce,
                         const uint8_t digest[HASHES_SHA256_DIGEST_SIZE], int worker_index);
+    void publish_digest_locked(const uint8_t digest[HASHES_SHA256_DIGEST_SIZE]);
     void record_found(uint32_t nonce, const uint8_t digest[HASHES_SHA256_DIGEST_SIZE]);
     void consider_best(uint32_t nonce, const uint8_t digest[HASHES_SHA256_DIGEST_SIZE]);
     void update_best_locked(const uint8_t digest[HASHES_SHA256_DIGEST_SIZE]);
@@ -178,6 +197,17 @@ private:
     std::mutex digest_mutex_;
     uint8_t current_digest_[HASHES_SHA256_DIGEST_SIZE];
     bool have_current_digest_;
+
+    /* Recent digests, guarded by digest_mutex_ too: the newest write goes to
+     * slot (sequence % kStreamSlots). The sequence is the id the caller reads;
+     * it keeps counting across jobs, while a new job empties the ring, so a
+     * digest from an old header is never handed out as a new one. */
+    struct StreamSlot {
+        int64_t sequence;
+        uint8_t digest[HASHES_SHA256_DIGEST_SIZE];
+    };
+    StreamSlot stream_[kStreamSlots];
+    int64_t stream_sequence_;
 
     /* Best digest of the job, ranked by leading 64 bits before the lock. */
     std::mutex best_mutex_;

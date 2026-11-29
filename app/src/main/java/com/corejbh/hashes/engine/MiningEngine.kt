@@ -118,6 +118,20 @@ interface MiningEngine : EnginePowerControl {
     fun stop()
     fun snapshot(): EngineSnapshot
     fun takeFoundShare(): FoundShare?
+
+    /**
+     * Up to [max] of the most recently hashed digests, newest first, internal
+     * byte order. This is how one screen frame gets more than the single newest
+     * hash: TURBO hashes on several workers at once, and the engine keeps the
+     * last few digests they flushed.
+     *
+     * Every entry is a digest this engine actually computed for the current job;
+     * nothing here is derived or repeated. An engine that keeps only one digest
+     * returns an empty list, and the caller draws [EngineSnapshot.currentHash]
+     * instead, so the stream is never slower than the single reading was.
+     */
+    fun recentHashes(max: Int): List<ByteArray> = emptyList()
+
     fun close() {
         stop()
     }

@@ -56,6 +56,9 @@ class JniMinerBinding : NativeMinerBinding {
         if (available) NativeMiner.nativePollCurrentHash(out)
     }
 
+    override fun pollStreamHashes(digests: ByteArray, sequences: LongArray, max: Int): Int =
+        if (available) NativeMiner.nativePollStreamHashes(sequences, digests, max) else 0
+
     override fun pollBestHash(out: ByteArray): Boolean =
         available && NativeMiner.nativePollBestHash(out)
 

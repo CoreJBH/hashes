@@ -23,14 +23,16 @@ import kotlinx.coroutines.launch
  * The session itself is owned by [MiningSession] and kept alive by
  * `MinerForegroundService`, so this class never starts a socket or a worker: it
  * forwards the buttons to the service and turns the session's state into frames.
- * The frame loop is the only thing tied to the screen — it polls the engine at
- * 30 fps, extends the hash stream and the graphs, and stops on `ON_STOP` while
- * the session keeps hashing and the notification keeps counting.
+ * The frame loop is the only thing tied to the screen. It runs at 30 fps in COOL
+ * and 60 fps in TURBO, drawing one hash per frame in COOL and up to three of the
+ * engine's newest real hashes per frame in TURBO, and extends the graphs once a
+ * second either way. It stops on `ON_STOP` while the session keeps hashing and
+ * the notification keeps counting.
  */
 class MinerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val session = MiningSession.get(application)
-    private val stream = HashStream()
+    private val stream = LiveHashStream()
 
     private val _state = MutableStateFlow(MinerUiState(session = session.state.value))
     val state: StateFlow<MinerUiState> = _state.asStateFlow()
@@ -115,17 +117,33 @@ class MinerViewModel(application: Application) : AndroidViewModel(application) {
         if (frameJob != null) return
         resetWorkerBaseline()
         frameJob = viewModelScope.launch {
-            var frame = 0L
+            var nextFrameAt = SystemClock.elapsedRealtime()
+            var lastHistoryAt = 0L
             while (isActive) {
                 val snapshot = session.sampleEngine()
                 val current = session.state.value
                 if (snapshot.running) {
-                    val hex = snapshot.currentHashHex
-                    if (hex != ZERO_HASH) stream.push(hex)
+                    /* TURBO hashes on the whole worker set, so it can show the
+                     * several digests that piled up since the last frame; COOL
+                     * has one worker and draws the one reading. */
+                    stream.frame(
+                        turbo = snapshot.turbo,
+                        currentHash = snapshot.currentHash,
+                        recent = if (snapshot.turbo) {
+                            session.recentHashes(LiveHashStream.TURBO_LINES_PER_FRAME)
+                        } else {
+                            emptyList()
+                        },
+                    )
                 }
                 sampleWorkerRates(snapshot)
-                if (frame % HISTORY_EVERY_FRAMES == 0L) {
+                /* The graphs are a time series, so they are written once a
+                 * second whatever the frame rate is: counting frames instead
+                 * would halve the window the sparkline shows in TURBO. */
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastHistoryAt >= HISTORY_EVERY_MILLIS) {
                     recordHistory(snapshot, current.temperatureCelsius)
+                    lastHistoryAt = now
                 }
                 _state.value = _state.value.copy(
                     session = current,
@@ -135,8 +153,17 @@ class MinerViewModel(application: Application) : AndroidViewModel(application) {
                     rateHistory = rateHistory.toList(),
                     temperatureHistory = temperatureHistory.toList(),
                 )
-                frame += 1
-                delay(FRAME_MILLIS)
+                /* Keep a steady period instead of adding the frame's own work to
+                 * it, which at 16 ms would cost a visible share of the rate. A
+                 * frame that overran its slot starts the next period now rather
+                 * than working through a backlog. */
+                nextFrameAt += if (snapshot.turbo) TURBO_FRAME_MILLIS else FRAME_MILLIS
+                val wait = nextFrameAt - SystemClock.elapsedRealtime()
+                if (wait > 0) {
+                    delay(wait)
+                } else {
+                    nextFrameAt = SystemClock.elapsedRealtime()
+                }
             }
         }
     }
@@ -185,17 +212,19 @@ class MinerViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        /** COOL: the 30 fps frame the terminal has always drawn. */
         const val FRAME_MILLIS = 33L
 
+        /** TURBO: 60 fps, so three digests a frame reach about 180 lines a second. */
+        const val TURBO_FRAME_MILLIS = 16L
+
         /** History is written once a second, however fast the frames are. */
-        const val HISTORY_EVERY_FRAMES = 30L
+        const val HISTORY_EVERY_MILLIS = 1_000L
 
         /** How many seconds of graph the sparkline holds. */
         const val HISTORY_SAMPLES = 24
 
         /** Worker rates need a whole second between counter reads to mean much. */
         const val RATE_SAMPLE_SECONDS = 0.9
-
-        private val ZERO_HASH = "0".repeat(64)
     }
 }

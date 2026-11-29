@@ -349,6 +349,13 @@ class MiningSession private constructor(context: Context) {
     /** A fresh reading for a screen frame; the session loop polls on its own too. */
     fun sampleEngine(): EngineSnapshot = engine.snapshot()
 
+    /**
+     * The engine's most recent real digests, newest first, for the live stream.
+     * Empty when the engine keeps only one digest, in which case the screen draws
+     * `snapshot.currentHash` as before.
+     */
+    fun recentHashes(max: Int): List<ByteArray> = engine.recentHashes(max)
+
     // ------------------------------------------------------------ work events
 
     private fun observeWorkEvents() {

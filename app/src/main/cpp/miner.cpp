@@ -72,6 +72,7 @@ NativeMiner::NativeMiner(int worker_limit)
       current_nonce_(0),
       started_at_ms_(0),
       have_current_digest_(false),
+      stream_sequence_(0),
       best_top_(UINT64_MAX),
       best_nibbles_(0),
       found_head_(0),
@@ -83,6 +84,7 @@ NativeMiner::NativeMiner(int worker_limit)
     std::memset(current_digest_, 0, sizeof(current_digest_));
     std::memset(best_digest_, 0, sizeof(best_digest_));
     std::memset(found_queue_, 0, sizeof(found_queue_));
+    std::memset(stream_, 0, sizeof(stream_));
 
     /* Leave one core for the system and the UI, and never more than eight: past
      * that a phone's thermal budget gives the extra threads nothing to spend. */
@@ -127,6 +129,11 @@ void NativeMiner::reset_job_counters() {
         std::lock_guard<std::mutex> lock(digest_mutex_);
         have_current_digest_ = false;
         std::memset(current_digest_, 0, sizeof(current_digest_));
+        /* The stream ring belongs to the job too: a digest of the previous
+         * header is not one of this header's hashes, and the copy the screen
+         * already drew stays on its panel. The sequence keeps counting, so the
+         * entries written from now on are still above anything the caller saw. */
+        std::memset(stream_, 0, sizeof(stream_));
     }
     {
         std::lock_guard<std::mutex> lock(best_mutex_);
@@ -375,9 +382,17 @@ void NativeMiner::flush_progress(uint64_t count, uint32_t last_nonce,
     current_nonce_.store(last_nonce, std::memory_order_relaxed);
     if (digest != nullptr) {
         std::lock_guard<std::mutex> lock(digest_mutex_);
-        std::memcpy(current_digest_, digest, HASHES_SHA256_DIGEST_SIZE);
-        have_current_digest_ = true;
+        publish_digest_locked(digest);
     }
+}
+
+void NativeMiner::publish_digest_locked(const uint8_t digest[HASHES_SHA256_DIGEST_SIZE]) {
+    std::memcpy(current_digest_, digest, HASHES_SHA256_DIGEST_SIZE);
+    have_current_digest_ = true;
+    ++stream_sequence_;
+    StreamSlot &slot = stream_[static_cast<int>(stream_sequence_ % kStreamSlots)];
+    slot.sequence = stream_sequence_;
+    std::memcpy(slot.digest, digest, HASHES_SHA256_DIGEST_SIZE);
 }
 
 void NativeMiner::consider_best(uint32_t nonce, const uint8_t digest[HASHES_SHA256_DIGEST_SIZE]) {
@@ -460,6 +475,32 @@ bool NativeMiner::current_hash(uint8_t out[HASHES_SHA256_DIGEST_SIZE]) {
     std::lock_guard<std::mutex> lock(digest_mutex_);
     std::memcpy(out, current_digest_, HASHES_SHA256_DIGEST_SIZE);
     return have_current_digest_;
+}
+
+int NativeMiner::fill_stream_hashes(uint8_t *out_digests, int64_t *out_sequences, int max) {
+    if (out_digests == nullptr || out_sequences == nullptr || max <= 0) {
+        return 0;
+    }
+    const int wanted = std::min(max, kStreamSlots);
+    std::lock_guard<std::mutex> lock(digest_mutex_);
+    int written = 0;
+    /* Newest first. Entries the ring no longer holds were overwritten, and a
+     * slot with sequence 0 has not been written since the job began. */
+    for (int step = 0; step < wanted; ++step) {
+        int64_t sequence = stream_sequence_ - step;
+        if (sequence <= 0) {
+            break;
+        }
+        const StreamSlot &slot = stream_[static_cast<int>(sequence % kStreamSlots)];
+        if (slot.sequence != sequence) {
+            break;
+        }
+        std::memcpy(out_digests + static_cast<size_t>(written) * HASHES_SHA256_DIGEST_SIZE,
+                    slot.digest, HASHES_SHA256_DIGEST_SIZE);
+        out_sequences[written] = sequence;
+        ++written;
+    }
+    return written;
 }
 
 bool NativeMiner::best_hash(uint8_t out[HASHES_SHA256_DIGEST_SIZE]) {

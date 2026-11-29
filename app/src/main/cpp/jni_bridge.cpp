@@ -11,6 +11,7 @@
  */
 #include <jni.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 
@@ -130,6 +131,36 @@ Java_com_corejbh_hashes_engine_NativeMiner_nativePollCurrentHash(JNIEnv *env, jo
     miner().current_hash(digest);
     env->SetByteArrayRegion(out, 0, HASHES_SHA256_DIGEST_SIZE,
                             reinterpret_cast<const jbyte *>(digest));
+}
+
+/*
+ * The live stream's recent digests: up to `max` of them, newest first, with the
+ * sequence id of each. The caller keeps the highest id it has seen and takes the
+ * ones above it, so two hashes flushed between two polls both reach the screen.
+ * Returns how many entries were written; the digest array is max * 32 bytes and
+ * only the first count * 32 of it are touched.
+ */
+JNIEXPORT jint JNICALL
+Java_com_corejbh_hashes_engine_NativeMiner_nativePollStreamHashes(JNIEnv *env, jobject,
+                                                                  jlongArray sequences,
+                                                                  jbyteArray digests, jint max) {
+    if (sequences == nullptr || digests == nullptr || max <= 0) {
+        return 0;
+    }
+    const int wanted = std::min(static_cast<int>(max), hashes::NativeMiner::kStreamSlots);
+    if (env->GetArrayLength(sequences) < wanted ||
+        env->GetArrayLength(digests) < wanted * HASHES_SHA256_DIGEST_SIZE) {
+        return 0;
+    }
+    uint8_t buffers[hashes::NativeMiner::kStreamSlots * HASHES_SHA256_DIGEST_SIZE];
+    int64_t ids[hashes::NativeMiner::kStreamSlots];
+    int count = miner().fill_stream_hashes(buffers, ids, wanted);
+    if (count > 0) {
+        env->SetLongArrayRegion(sequences, 0, count, reinterpret_cast<const jlong *>(ids));
+        env->SetByteArrayRegion(digests, 0, count * HASHES_SHA256_DIGEST_SIZE,
+                                reinterpret_cast<const jbyte *>(buffers));
+    }
+    return count;
 }
 
 JNIEXPORT jboolean JNICALL

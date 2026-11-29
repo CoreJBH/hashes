@@ -44,9 +44,18 @@ class NativeMiningEngine(
 
     private val counters = LongArray(NativeMinerBinding.Counter.SIZE)
     private val workerCounters = LongArray(NativeMinerBinding.MAX_THREADS)
+    private val streamDigests = ByteArray(NativeMinerBinding.STREAM_SLOTS * NativeMinerBinding.DIGEST_SIZE)
+    private val streamSequences = LongArray(NativeMinerBinding.STREAM_SLOTS)
     private val hashBuffer = ByteArray(32)
     private val bestBuffer = ByteArray(32)
     private val foundBuffer = ByteArray(32)
+
+    /**
+     * The id of the newest digest this engine has already handed out. The core's
+     * ids keep counting across jobs, so an entry above this one is a hash this
+     * caller has not seen, and an entry at or below it is one it already drew.
+     */
+    private var lastStreamSequence = 0L
 
     private var lastSampleNanos = 0L
     private var lastSampleHashes = 0L
@@ -141,6 +150,29 @@ class NativeMiningEngine(
             engineName = name,
             workerHashes = workerHashes,
         )
+    }
+
+    override fun recentHashes(max: Int): List<ByteArray> = synchronized(lock) {
+        if (max <= 0) return emptyList()
+        val wanted = minOf(max, NativeMinerBinding.STREAM_SLOTS)
+        val count = binding.pollStreamHashes(streamDigests, streamSequences, wanted)
+        if (count <= 0) return emptyList()
+        val hashes = ArrayList<ByteArray>(count)
+        var newest = lastStreamSequence
+        for (index in 0 until count) {
+            val sequence = streamSequences[index]
+            if (sequence <= lastStreamSequence) continue
+            hashes += streamDigests.copyOfRange(
+                index * NativeMinerBinding.DIGEST_SIZE,
+                (index + 1) * NativeMinerBinding.DIGEST_SIZE,
+            )
+            if (sequence > newest) newest = sequence
+        }
+        /* The newest id read is remembered even when it brought nothing new, so
+         * a frame that finds the ring unchanged draws nothing rather than the
+         * same line again. */
+        lastStreamSequence = newest
+        hashes
     }
 
     override fun takeFoundShare(): FoundShare? = synchronized(lock) {

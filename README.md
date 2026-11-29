@@ -65,6 +65,7 @@ Package `com.corejbh.hashes`, `minSdk` 26, `targetSdk` 36, `arm64-v8a` only.
 | Validate the payout address before a socket opens: Base58Check `1…`/`3…`, Bech32 `bc1q…`, Bech32m `bc1p…`, checksum verified, testnet refused | Ask for a private key, a seed phrase, an account or an email |
 | Scan a payout address from a QR code with CameraX + ZXing, with no Play Services and no ML Kit | Promise a block; the odds line is the honest expected time at the measured rate |
 | Submit a found share against the job it came from, and never reuse a stale job after a reconnect | Report a worker rate or a bar the engine did not produce |
+| Announce a block the pool accepts with a `BLOCK HIT` terminal panel and one high-priority notification on its own channel | Celebrate, play a sound for a share, or keep a block count the app did not see the pool accept |
 | Step TURBO down when the phone gets hot, and say so on screen | Use the debug key as a release fallback, or ship an unsigned release without being told to |
 
 ## Features
@@ -75,6 +76,7 @@ Package `com.corejbh.hashes`, `minSdk` 26, `targetSdk` 36, `arm64-v8a` only.
 | **Pool** | Stratum V1 over TLS (`stratum+ssl://`) or plain TCP (`stratum+tcp://`), built-in presets plus any `host:port`, exponential backoff, and a job that is refreshed rather than reused after a reconnect |
 | **TURBO_MODE** | Every worker thread (cores minus one, at most eight) at background priority, with a two-stage thermal guard: half the workers at the first hot reading, TURBO refused after the second until `[ RESET THERMAL GUARD ]` |
 | **ForegroundService** | The session lives in a `dataSync` foreground service that holds the socket and the workers, with the live rate in the status bar and a `STOP` action there, so leaving the screen does not stop mining |
+| **Block hit** | A share whose hash also beats the network target, accepted by the pool, opens a `BLOCK HIT` panel over the terminal (height, nonce, difficulty, the whole hash, the height's subsidy to the payout address) and raises one `IMPORTANCE_HIGH` notification with sound and vibration; the `BLOCKS_FOUND` line keeps both after the panel is acknowledged |
 | **Payout target** | Typed, pasted, or scanned from a QR code with CameraX and ZXing (no Play Services, no ML Kit); Base58Check, Bech32 and Bech32m checksums are verified before a socket opens |
 | **English only** | UI strings, resources, store listing, scripts and documents: `scripts/verify-english.py` fails the build otherwise |
 | **Open source** | One licence, no account, no analytics, no trackers, no Google Play Services, no wallet, no key material |
@@ -101,9 +103,17 @@ information.
   zeros) inverted so it is visible at a glance, drawn down to the last line the
   panel has room for. A row that has no digest yet is left blank instead of
   being filled with zeros the device never produced.
-- **Best shares**: `SESSION_BEST_SHARE` for this run and `ALL_TIME_BEST` across
-  restarts. An all-zero digest is never recorded as either, and a record left by
-  an older build that did is dropped on the next start.
+- **Best shares**: `SESSION_BEST_SHARE` for this run, `ALL_TIME_BEST` across
+  restarts, and `BLOCKS_FOUND` - the blocks this device's shares found and the
+  pool accepted, with the height of the last one. An all-zero digest is never
+  recorded as a best, and a record left by an older build that did is dropped on
+  the next start.
+- **`BLOCK HIT`**: a block the pool accepted draws a terminal panel over the
+  running one - `// SOLO BLOCK CONFIRMED`, the height, nonce, the hash's
+  difficulty, the whole hash over two rows, the subsidy this height pays and the
+  address it pays, and `ACCEPTED BY POOL`. `[ ACKNOWLEDGE ]` closes the panel and
+  nothing else: the miner keeps running and the count stays. No emoji, no
+  animation, no second colour.
 - **Header badge**: the temperature alone, so the default mode needs no word of
   its own; it reads `TURBO · 38°C` while TURBO runs and is absent when there is
   neither.
@@ -136,7 +146,7 @@ information.
 | Addresses | `crypto/` | SHA-256 (Kotlin), Bech32/Bech32m, Base58Check, BIP-21 URI extraction |
 | Thermal | `thermal/` | `ThermalMonitor` reads the OS, `ThermalPolicy` decides, `ThermalGuard` applies |
 | Session | `session/` | `MiningSession`: the engine, the pool link, the thermal guard and the one-second loop, process-wide and screen-independent |
-| Service | `service/` | `MinerForegroundService`: a `dataSync` foreground service, its notification and its `STOP` action |
+| Service | `service/` | `MinerForegroundService`: a `dataSync` foreground service, its status notification, its `STOP` action, and the one-shot `block_hit` notification |
 | UI | `ui/` | Compose terminal, splash, settings sheet, address field, hash stream, worker monitor, QR scanner |
 
 **A SIGILL is impossible by construction.** The extension flag is a per-source
@@ -264,7 +274,7 @@ directories so no build-host path reaches an object file.
 ## Tests
 
 ```sh
-./gradlew :app:testDebugUnitTest     # 217 JVM tests
+./gradlew :app:testDebugUnitTest     # 247 JVM tests
 ./gradlew :app:lintDebug             # no errors; warnings are dependency versions
 python3 scripts/verify-english.py    # English only, brand only in the package name
 ```
@@ -287,6 +297,11 @@ The JVM suite covers the parts a device is not needed for:
 - best-share persistence, formatting, the hash stream ring buffer
 - the share target of the job the engine runs, a difficulty applied to a job
   already running, and the session's job state under start, retarget and stop
+- block hit judgement: a share at the network target is held until the pool
+  accepts it, one above it never is, a rejected or other-job reply cannot
+  promote it, a new session drops it, and the block record's subsidy follows the
+  halving schedule; the `BLOCK HIT` panel's rows stay aligned and carry the whole
+  hash, and the shade's card never prints a height or a reward it did not derive
 
 The C core has its own tests, run on the host and, for the ARMv8 path, for
 `arm64-v8a` under qemu:

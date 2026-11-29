@@ -7,6 +7,7 @@ import com.corejbh.hashes.network.ConnectionState
 import com.corejbh.hashes.network.MiningJob
 import com.corejbh.hashes.network.PoolEndpoint
 import com.corejbh.hashes.network.Target
+import com.corejbh.hashes.session.BlockHitRecord
 import com.corejbh.hashes.session.MiningSessionState
 import java.math.BigDecimal
 
@@ -39,6 +40,10 @@ data class MinerUiState(
     val allTimeBest: BestShareRecord? get() = session.allTimeBest
     val accepted: Int get() = session.accepted
     val rejected: Int get() = session.rejected
+    val blocksFound: Int get() = session.blocksFound
+    val lastBlockHit: BlockHitRecord? get() = session.lastBlockHit
+    /** The block hit panel to draw; null once it has been acknowledged. */
+    val activeBlockHit: BlockHitRecord? get() = session.activeBlockHit
     val status: String get() = session.status
     val notices: List<String> get() = session.notices
     val thermalGuard: Boolean get() = session.thermalGuard

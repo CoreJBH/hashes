@@ -170,7 +170,7 @@ private fun StreamLine(
     }
 }
 
-/** Best shares: this session and the record on this device. */
+/** Best shares: this session and the record on this device, and the blocks found. */
 @Composable
 fun BestSharePanel(state: MinerUiState, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
@@ -183,7 +183,23 @@ fun BestSharePanel(state: MinerUiState, modifier: Modifier = Modifier) {
             value = describe(state.allTimeBest),
             valueColor = Crt.Phosphor,
         )
+        TerminalRow(
+            label = stringResource(R.string.label_blocks_found),
+            value = blocksFound(state),
+            valueColor = if (state.blocksFound > 0) Crt.PhosphorBright else Crt.PhosphorDim,
+        )
     }
+}
+
+/**
+ * `NONE`, or the tally and the height of the last block. The line stays after the
+ * block hit panel is acknowledged, so dismissing the panel never loses the block.
+ */
+private fun blocksFound(state: MinerUiState): String {
+    if (state.blocksFound <= 0) return "NONE"
+    val last = state.lastBlockHit
+    val height = last?.blockHeight?.let { " #" + Format.count(it) } ?: ""
+    return "${state.blocksFound} FOUND$height"
 }
 
 private fun describe(record: BestShareRecord?): String {

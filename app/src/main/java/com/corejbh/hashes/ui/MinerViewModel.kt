@@ -104,6 +104,11 @@ class MinerViewModel(application: Application) : AndroidViewModel(application) {
         session.applySettings(newSettings)
     }
 
+    /** Closes the block hit panel; the block count and the record stay. */
+    fun acknowledgeBlockHit() {
+        session.acknowledgeBlockHit()
+    }
+
     // ------------------------------------------------------------- frame loop
 
     private fun startFrames() {

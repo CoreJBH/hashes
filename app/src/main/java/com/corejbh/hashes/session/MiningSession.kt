@@ -30,9 +30,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -56,6 +60,15 @@ data class MiningSessionState(
     val allTimeBest: BestShareRecord? = null,
     val accepted: Int = 0,
     val rejected: Int = 0,
+    /**
+     * Blocks this session's shares found and the pool accepted. It survives a
+     * dismissed [activeBlockHit] and a stop, because it is the one number on
+     * this terminal that is not about the last minute.
+     */
+    val blocksFound: Int = 0,
+    val lastBlockHit: BlockHitRecord? = null,
+    /** The block hit panel the terminal is showing, until it is acknowledged. */
+    val activeBlockHit: BlockHitRecord? = null,
     val status: String = "IDLE",
     val notices: List<String> = emptyList(),
     val temperatureCelsius: Double? = null,
@@ -96,6 +109,19 @@ class MiningSession private constructor(context: Context) {
      * here any more.
      */
     private val sessionJobs = SessionJobs(engine)
+
+    /**
+     * The shares that beat the network target, held until the pool answers them.
+     * A block is announced on the pool's accept, never on the local comparison.
+     */
+    private val blockHitTracker = BlockHitTracker()
+
+    /** One emission per block the pool accepted; the service posts a notification for each. */
+    private val _blockHits = MutableSharedFlow<BlockHitRecord>(
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val blockHits: Flow<BlockHitRecord> = _blockHits.asSharedFlow()
 
     /** MODERATE halves TURBO's workers, two SEVERE readings take TURBO away. */
     private val thermalGuard = ThermalGuard(engine, maxWorkerCount())
@@ -188,6 +214,7 @@ class MiningSession private constructor(context: Context) {
             return false
         }
         tracker.resetSession()
+        blockHitTracker.clear()
         pendingJob = null
         sessionJobs.reset()
         sessionJobs.open()
@@ -378,21 +405,18 @@ class MiningSession private constructor(context: Context) {
                 sessionJobs.onExtranonce(event.extranonce1, event.extranonce2Size)
             }
 
-            is WorkEvent.ShareAccepted -> update {
-                it.copy(
-                    accepted = it.accepted + 1,
-                    status = "SHARE ACCEPTED",
-                    notices = (listOf("SHARE ACCEPTED ${shortNonce(event.nonce)}") + it.notices).take(MAX_NOTICES),
-                )
-            }
+            is WorkEvent.ShareAccepted -> onShareAccepted(event)
 
-            is WorkEvent.ShareRejected -> update {
-                it.copy(
-                    rejected = it.rejected + 1,
-                    status = "SHARE REJECTED",
-                    notices = (listOf("SHARE REJECTED ${shortNonce(event.nonce)}: ${event.reason}") + it.notices)
-                        .take(MAX_NOTICES),
-                )
+            is WorkEvent.ShareRejected -> {
+                blockHitTracker.reject(event.jobId, event.nonce)
+                update {
+                    it.copy(
+                        rejected = it.rejected + 1,
+                        status = "SHARE REJECTED",
+                        notices = (listOf("SHARE REJECTED ${shortNonce(event.nonce)}: ${event.reason}") + it.notices)
+                            .take(MAX_NOTICES),
+                    )
+                }
             }
 
             is WorkEvent.Disconnected -> {
@@ -415,6 +439,43 @@ class MiningSession private constructor(context: Context) {
                 it.copy(notices = (listOf(event.text) + it.notices).take(MAX_NOTICES))
             }
         }
+    }
+
+    /**
+     * The pool accepted a share. A share that also beat the network target is a
+     * block: it moves the tally, opens the panel and goes out on [blockHits] for
+     * the service to put in the shade.
+     *
+     * The panel is a separate field from the record, so acknowledging it closes
+     * the overlay and nothing else. The pool's answer, not the local target
+     * comparison, is what promotes a candidate - a share the pool queued and then
+     * dropped must stay a share.
+     */
+    private fun onShareAccepted(event: WorkEvent.ShareAccepted) {
+        val record = blockHitTracker.confirm(
+            jobId = event.jobId,
+            nonce = event.nonce,
+            payoutAddress = _state.value.settings.payoutAddress,
+            nowMillis = System.currentTimeMillis(),
+        )
+        update { state ->
+            if (record != null) {
+                state.withBlockHit(record)
+            } else {
+                state.copy(
+                    accepted = state.accepted + 1,
+                    status = "SHARE ACCEPTED",
+                    notices = (listOf("SHARE ACCEPTED ${shortNonce(event.nonce)}") + state.notices)
+                        .take(MAX_NOTICES),
+                )
+            }
+        }
+        if (record != null) _blockHits.tryEmit(record)
+    }
+
+    /** Closes the block hit panel. The tally and the record of the block stay. */
+    fun acknowledgeBlockHit() {
+        update { it.copy(activeBlockHit = null) }
     }
 
     /**
@@ -497,6 +558,15 @@ class MiningSession private constructor(context: Context) {
     private fun drainFoundShares() {
         while (true) {
             val found = engine.takeFoundShare() ?: break
+            /* A share's own hash decides whether the network would take it as a
+             * block. The comparison is against the job the share came from, so a
+             * reply that arrives after a new job did not invent a height for it. */
+            val state = _state.value
+            blockHitTracker.consider(
+                found = found,
+                job = state.job?.takeIf { it.jobId == found.work.jobId },
+                blockHeight = state.blockHeight,
+            )
             val jitter = "SH-${Hex.encode(found.hash.copyOfRange(0, 4))}"
             workSource.submit(
                 ShareSubmission(

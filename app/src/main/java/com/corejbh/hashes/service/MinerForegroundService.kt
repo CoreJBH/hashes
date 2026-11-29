@@ -15,7 +15,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import com.corejbh.hashes.MainActivity
 import com.corejbh.hashes.R
+import com.corejbh.hashes.notification.BlockHitNotificationContent
 import com.corejbh.hashes.notification.MinerNotificationContent
+import com.corejbh.hashes.session.BlockHitRecord
 import com.corejbh.hashes.session.MiningSession
 import com.corejbh.hashes.session.MiningSessionState
 import kotlinx.coroutines.CoroutineScope
@@ -46,13 +48,15 @@ class MinerForegroundService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var session: MiningSession
     private var notificationJob: Job? = null
+    private var blockHitJob: Job? = null
     private var inForeground = false
     private var lastPublished = 0L
 
     override fun onCreate() {
         super.onCreate()
         session = MiningSession.get(this)
-        createChannel()
+        createChannels()
+        observeBlockHits()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -119,6 +123,65 @@ class MinerForegroundService : Service() {
         }
     }
 
+    /**
+     * One notification per block the pool accepts.
+     *
+     * It is bound for the life of the service, not to the live status loop: a
+     * block is announced once, when the session reports it, whatever the status
+     * notification is doing at that second. The event is the session's, so a
+     * message the terminal is not on screen for still reaches the shade.
+     */
+    private fun observeBlockHits() {
+        if (blockHitJob != null) return
+        blockHitJob = scope.launch {
+            session.blockHits.collect { record -> publishBlockHit(record) }
+        }
+    }
+
+    private fun publishBlockHit(record: BlockHitRecord) {
+        val content = BlockHitNotificationContent.of(record)
+        val manager = NotificationManagerCompat.from(this)
+        try {
+            manager.notify(BLOCK_HIT_NOTIFICATION_ID, buildBlockHitNotification(record, content))
+        } catch (_: SecurityException) {
+            /* POST_NOTIFICATIONS denied: the terminal still shows the panel, and
+             * the session keeps running. A block is never lost to a permission. */
+        }
+    }
+
+    private fun buildBlockHitNotification(
+        record: BlockHitRecord,
+        content: BlockHitNotificationContent,
+    ): Notification {
+        return NotificationCompat.Builder(this, BLOCK_HIT_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_hashes)
+            .setContentTitle(content.title)
+            .setContentText(content.text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(content.bigText))
+            // The same colorized card as the running session, in the terminal's
+            // own field: the shade shows a green-on-dark panel, not a banner.
+            .setColorized(true)
+            .setColor(BLOCK_HIT_COLOR)
+            .setContentIntent(openAppIntent())
+            .setAutoCancel(true)
+            .setWhen(record.foundAtMillis)
+            .setShowWhen(true)
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+    }
+
+    private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
+        this,
+        0,
+        Intent(this, MainActivity::class.java)
+            .setAction(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
     private fun startInForeground(state: MiningSessionState) {
         val notification = buildNotification(state)
         ServiceCompat.startForeground(
@@ -146,15 +209,7 @@ class MinerForegroundService : Service() {
 
     private fun buildNotification(state: MiningSessionState): Notification {
         val content = MinerNotificationContent.of(state)
-        val open = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java)
-                .setAction(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_LAUNCHER)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val open = openAppIntent()
         val stop = PendingIntent.getService(
             this,
             1,
@@ -183,7 +238,13 @@ class MinerForegroundService : Service() {
             .build()
     }
 
-    private fun createChannel() {
+    /**
+     * Two channels, two meanings. `mining` is the quiet status line that is there
+     * for as long as a session runs; `block_hit` is the one event this app is
+     * allowed to interrupt for, so it carries the default sound and vibration and
+     * is never rewritten in place.
+     */
+    private fun createChannels() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
         val channel = NotificationChannel(
             CHANNEL_ID,
@@ -196,6 +257,19 @@ class MinerForegroundService : Service() {
             setSound(null, null)
         }
         manager.createNotificationChannel(channel)
+
+        val blockHit = NotificationChannel(
+            BLOCK_HIT_CHANNEL_ID,
+            getString(R.string.notification_block_hit_channel),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = getString(R.string.notification_block_hit_channel_description)
+            setShowBadge(true)
+            enableVibration(true)
+            enableLights(true)
+            lightColor = BLOCK_HIT_LIGHT_COLOR
+        }
+        manager.createNotificationChannel(blockHit)
     }
 
     // ---------------------------------------------------------------- teardown
@@ -218,8 +292,18 @@ class MinerForegroundService : Service() {
         private const val CHANNEL_ID = "mining"
         private const val NOTIFICATION_ID = 0x485348 // "HSH"
 
+        /** The block found channel: the only sound this app makes. */
+        private const val BLOCK_HIT_CHANNEL_ID = "block_hit"
+
+        /** A second id, so a block never replaces the live status or another block. */
+        private const val BLOCK_HIT_NOTIFICATION_ID = 0x484954 // "HIT"
+
         /** Deep phosphor green: white text stays legible on the colorized card. */
         private const val NOTIFICATION_COLOR = 0xFF2E7D32.toInt()
+
+        /** The terminal's own field, for the card that is a block. */
+        private const val BLOCK_HIT_COLOR = 0xFF050A06.toInt()
+        private const val BLOCK_HIT_LIGHT_COLOR = 0xFF00FF66.toInt()
 
         /** The shade refreshes a little slower than the session loop. */
         private const val UPDATE_INTERVAL_MS = 1_000L

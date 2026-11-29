@@ -22,6 +22,7 @@
     <string name="unit_hashes_per_second">H/s</string>
     <string name="label_session_best">SESSION_BEST_SHARE</string>
     <string name="label_all_time_best">ALL_TIME_BEST</string>
+    <string name="label_blocks_found">BLOCKS_FOUND</string>
     <string name="label_hashrate">HASHRATE</string>
     <string name="label_tried">TRIED</string>
     <string name="label_odds">ODDS</string>
@@ -32,6 +33,7 @@
     <string name="button_start_stop">[ START / STOP MINER ]</string>
     <string name="button_pool_payout">[ POOL &amp; PAYOUT ]</string>
     <string name="button_close">[ CLOSE ]</string>
+    <string name="button_acknowledge">[ ACKNOWLEDGE ]</string>
     <string name="button_apply">[ APPLY ]</string>
     <string name="button_cancel">[ CANCEL ]</string>
     <string name="button_paste">[ PASTE ]</string>
@@ -56,5 +58,7 @@
 
     <string name="notification_channel">Mining session</string>
     <string name="notification_channel_description">Live hash rate while a mining session runs in the background.</string>
+    <string name="notification_block_hit_channel">Block found</string>
+    <string name="notification_block_hit_channel_description">Sounds and vibrates once when the pool accepts a solo block this device found.</string>
     <string name="notification_stop">STOP</string>
 </resources>

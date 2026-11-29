@@ -93,8 +93,8 @@ android {
         applicationId = "com.corejbh.hashes"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         // Single ABI. The app ships the SHA-256 engine as native code and every
         // Android phone this is for is arm64; a 32-bit build would need a

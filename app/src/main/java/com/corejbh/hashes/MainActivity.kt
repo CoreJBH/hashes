@@ -31,6 +31,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.corejbh.hashes.ui.MinerScreen
 import com.corejbh.hashes.ui.MinerViewModel
 import com.corejbh.hashes.ui.SplashScreen
+import com.corejbh.hashes.ui.components.BlockHitOverlay
 import com.corejbh.hashes.ui.components.SettingsSheet
 import com.corejbh.hashes.ui.scan.QrScannerScreen
 import com.corejbh.hashes.ui.theme.HashesTheme
@@ -112,6 +113,15 @@ fun HashesApp(viewModel: MinerViewModel = viewModel()) {
                     onOpenSettings = { showSettings = true },
                     onResetGuard = viewModel::clearThermalGuard,
                 )
+                /* A block the pool accepted draws itself over the terminal and
+                 * stays until it is acknowledged - the session is untouched, so
+                 * the panel can be read with the miner still running. */
+                state.activeBlockHit?.let { record ->
+                    BlockHitOverlay(
+                        record = record,
+                        onAcknowledge = viewModel::acknowledgeBlockHit,
+                    )
+                }
             }
         }
     }

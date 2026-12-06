@@ -168,6 +168,18 @@ eight counters and the stream ring once a frame - 30 a second in COOL, 60 in
 TURBO - so a single poll can carry the three digests the frame draws. The only
 locks on that path are over the current digest, the best digest and the ring.
 
+### The target, in full
+
+The pool's `mining.notify` carries the network target in Bitcoin's compact form:
+four bytes, an exponent and a mantissa (`1b04864c`). The app expands that into the
+full 256-bit value — `0x04864c × 256^(0x1b − 3)` — and compares each double
+SHA-256 digest against it, reading the digest little-endian as a 256-bit number,
+which is why a solved block prints with leading zeros. A share is judged against
+the pool's own bar instead: `difficulty‑1 target ÷ pool difficulty`, clamped to
+32 bytes, so a difficulty below 2⁻³² becomes the easiest possible target and a
+zero target is never used (no hash meets it). The expected time to a block is
+`network difficulty × 2³² ÷ the measured rate` — arithmetic, not a promise.
+
 ## Bridge contract
 
 `docs/native-bridge-contract.md` is the contract; `NativeMiner` declares it and

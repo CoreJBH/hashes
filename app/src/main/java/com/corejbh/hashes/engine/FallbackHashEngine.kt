@@ -112,12 +112,14 @@ class FallbackHashEngine(
     override fun snapshot(): EngineSnapshot {
         val now = clockNanos()
         val rate = synchronized(this) {
-            val deltaHashes = hashes - lastRateHashes
+            // The count starts over with each header.
+            val total = hashes
+            val deltaHashes = if (total >= lastRateHashes) total - lastRateHashes else total
             val deltaSeconds = (now - lastRateNanos) / 1_000_000_000.0
             if (deltaSeconds > 0.05) {
                 val instant = deltaHashes / deltaSeconds
                 smoothedRate = if (smoothedRate == 0.0) instant else smoothedRate * 0.7 + instant * 0.3
-                lastRateHashes = hashes
+                lastRateHashes = total
                 lastRateNanos = now
             }
             smoothedRate
@@ -186,6 +188,8 @@ class FallbackHashEngine(
                 System.arraycopy(current.headerPrefix, 64, tail, 0, 12)
                 targetBytes = current.target.copyOf()
                 if (nonce == 0L) nonce = current.nonceStart
+                // Counts per header, as the native core does.
+                hashes = 0
             }
 
             val windowNanos = if (turbo) TURBO_WINDOW_NANOS else COOL_WINDOW_NANOS

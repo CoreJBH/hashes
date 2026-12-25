@@ -55,6 +55,10 @@ internal class SessionJobs(private val engine: MiningEngine) {
     private var networkTarget: BigInteger? = null
     private var activeWork: HashWork? = null
 
+    /** What [activeWork] was assembled from, kept so its header can be rolled. */
+    private var activeJob: MiningJob? = null
+    private var activeExtranonce1: String = ""
+
     /** True between [open] and [close]: the session may start and retarget jobs. */
     private var active: Boolean = false
 
@@ -85,6 +89,7 @@ internal class SessionJobs(private val engine: MiningEngine) {
             poolDifficulty = 0.0
             networkTarget = null
             activeWork = null
+            activeJob = null
             running = false
         }
     }
@@ -103,6 +108,7 @@ internal class SessionJobs(private val engine: MiningEngine) {
             active = false
             running = false
             activeWork = null
+            activeJob = null
         }
     }
 
@@ -116,8 +122,7 @@ internal class SessionJobs(private val engine: MiningEngine) {
         synchronized(lock) {
             val extranonce1 = extranonce1
             if (!active || extranonce1 == null) return null
-            extranonce2Counter = (extranonce2Counter + 1) and 0xffffffffL
-            val extranonce2 = BlockAssembler.extranonce2Hex(extranonce2Counter, extranonce2Size)
+            val extranonce2 = nextExtranonce2()
             val target = Target.fromCompact(job.networkBits)
             networkTarget = target
             val work = HashWork(
@@ -130,6 +135,8 @@ internal class SessionJobs(private val engine: MiningEngine) {
                 difficulty = poolDifficulty,
             )
             activeWork = work
+            activeJob = job
+            activeExtranonce1 = extranonce1
             if (running) {
                 engine.updateWork(work)
             } else {
@@ -145,31 +152,56 @@ internal class SessionJobs(private val engine: MiningEngine) {
     }
 
     /**
+     * Gives the running job a new extranonce2, and with it a new merkle root and
+     * a header no nonce has been tried on. A header has only 2^32 nonces, which a
+     * phone with SHA-256 instructions walks in under a minute, and a pool can
+     * stay on one job for longer than that; without this the workers would sit
+     * idle until the next `mining.notify`.
+     *
+     * The job keeps the extranonce1 it was assembled with, because a share of it
+     * is checked against that one. Returns false when nothing is running.
+     */
+    fun rollHeader(): Boolean = synchronized(lock) { rollLocked() }
+
+    private fun rollLocked(): Boolean {
+        val work = activeWork
+        val job = activeJob
+        val network = networkTarget
+        if (!running || work == null || job == null || network == null) return false
+        val extranonce2 = nextExtranonce2()
+        val rolled = work.copy(
+            headerPrefix = BlockAssembler.headerPrefix(job, activeExtranonce1, extranonce2),
+            target = Target.toBytes(shareTarget(network)),
+            extranonce2 = extranonce2,
+            difficulty = poolDifficulty,
+        )
+        activeWork = rolled
+        engine.updateWork(rolled)
+        return true
+    }
+
+    private fun nextExtranonce2(): String {
+        extranonce2Counter = (extranonce2Counter + 1) and 0xffffffffL
+        return BlockAssembler.extranonce2Hex(extranonce2Counter, extranonce2Size)
+    }
+
+    /**
      * The pool changed its share difficulty.
      *
      * A job that is already running is re-pointed at the new target at once:
      * `mining.set_difficulty` often arrives right after the first job, and
      * waiting for the next `mining.notify` would leave the engine on the old
      * target - the network target, on the first job - for as long as the pool
-     * stays quiet. The header is the work the engine already holds, so the
-     * extranonce2 a share has to carry is unchanged; only the bar moves, and the
-     * engine's own swap restarts its nonce walk from the job's start.
+     * stays quiet. The engine's swap restarts its nonce walk, so the header is
+     * rolled as well: walking the same header again would find the same shares
+     * and send them twice.
      *
      * Returns true when a running job took the new target.
      */
     fun onDifficulty(difficulty: Double): Boolean {
         synchronized(lock) {
             poolDifficulty = difficulty
-            val work = activeWork
-            val network = networkTarget
-            if (!running || work == null || network == null) return false
-            val retargeted = work.copy(
-                target = Target.toBytes(shareTarget(network)),
-                difficulty = difficulty,
-            )
-            activeWork = retargeted
-            engine.updateWork(retargeted)
-            return true
+            return rollLocked()
         }
     }
 
@@ -181,6 +213,7 @@ internal class SessionJobs(private val engine: MiningEngine) {
         synchronized(lock) {
             running = false
             activeWork = null
+            activeJob = null
         }
         engine.stop()
     }

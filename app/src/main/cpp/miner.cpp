@@ -338,7 +338,7 @@ bool NativeMiner::walk_nonces(const hashes_block_job &job, int index, uint64_t g
         offset += static_cast<uint64_t>(threads);
 
         if (hashes_hash_meets_target(digest, job.target)) {
-            record_found(nonce, digest);
+            record_found(nonce, digest, generation);
         } else {
             consider_best(nonce, digest);
         }
@@ -405,9 +405,17 @@ void NativeMiner::consider_best(uint32_t nonce, const uint8_t digest[HASHES_SHA2
     (void)nonce;
 }
 
-void NativeMiner::record_found(uint32_t nonce, const uint8_t digest[HASHES_SHA256_DIGEST_SIZE]) {
+void NativeMiner::record_found(uint32_t nonce, const uint8_t digest[HASHES_SHA256_DIGEST_SIZE],
+                               uint64_t generation) {
     {
         std::lock_guard<std::mutex> lock(found_mutex_);
+        /* A worker can still be on the previous header when the work is swapped.
+         * The queue belongs to the new one by then, and the nonce would be sent
+         * with a job it does not solve. The swap raises the generation before it
+         * takes this lock to clear the queue, so one check here is enough. */
+        if (job_generation_.load(std::memory_order_acquire) != generation) {
+            return;
+        }
         FoundHash &slot = found_queue_[found_head_];
         slot.nonce = nonce;
         std::memcpy(slot.digest, digest, HASHES_SHA256_DIGEST_SIZE);

@@ -150,7 +150,8 @@ private:
     void flush_progress(uint64_t count, uint32_t last_nonce,
                         const uint8_t digest[HASHES_SHA256_DIGEST_SIZE], int worker_index);
     void publish_digest_locked(const uint8_t digest[HASHES_SHA256_DIGEST_SIZE]);
-    void record_found(uint32_t nonce, const uint8_t digest[HASHES_SHA256_DIGEST_SIZE]);
+    void record_found(uint32_t nonce, const uint8_t digest[HASHES_SHA256_DIGEST_SIZE],
+                      uint64_t generation);
     void consider_best(uint32_t nonce, const uint8_t digest[HASHES_SHA256_DIGEST_SIZE]);
     void update_best_locked(const uint8_t digest[HASHES_SHA256_DIGEST_SIZE]);
     double update_rate();

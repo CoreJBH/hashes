@@ -294,7 +294,7 @@ directories so no build-host path reaches an object file.
 ## Tests
 
 ```sh
-./gradlew :app:testDebugUnitTest     # 247 JVM tests
+./gradlew :app:testDebugUnitTest     # 248 JVM tests
 ./gradlew :app:lintDebug             # no errors; warnings are dependency versions
 python3 scripts/verify-english.py    # English only, brand only in the package name
 ```

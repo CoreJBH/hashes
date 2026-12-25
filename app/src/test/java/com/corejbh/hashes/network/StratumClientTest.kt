@@ -184,7 +184,7 @@ class StratumClientTest {
             )
             awaitUntil { transport.written.any { it.contains("mining.submit") } }
             val submit = JSONObject(transport.written.first { it.contains("mining.submit") })
-            assertEquals("0f2b5710", submit.getJSONArray("params").getString(4))
+            assertEquals("10572b0f", submit.getJSONArray("params").getString(4))
 
             transport.serverSends("""{"id":100,"result":true,"error":null}""")
             awaitUntil { events.any { it is WorkEvent.ShareAccepted } }

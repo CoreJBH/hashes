@@ -142,7 +142,13 @@ object StratumProtocol {
 
     /**
      * `mining.submit` parameters: worker name, job id, extranonce2, ntime and
-     * the nonce as the four bytes of the header field in little-endian order.
+     * the nonce as a plain eight digit hex number.
+     *
+     * The nonce goes out most significant digit first, although the header
+     * stores it little-endian: the pool parses the text as a number and writes
+     * the header field itself. Sending the header's bytes instead makes the
+     * pool rebuild a different header, whose hash is random, and reject every
+     * share.
      */
     fun submit(
         id: Long,
@@ -158,16 +164,13 @@ object StratumProtocol {
             .put(jobId)
             .put(extranonce2Hex)
             .put(networkTime)
-            .put(nonceLittleEndianHex(nonce))
+            .put(nonceHex(nonce))
         if (versionBits != null) params.put(versionBits)
         return request(id, "mining.submit", params)
     }
 
-    fun nonceLittleEndianHex(nonce: Long): String {
-        val value = nonce and 0xffffffffL
-        val bigEndian = String.format("%08x", value)
-        return Hex.reverseHex(bigEndian)
-    }
+    fun nonceHex(nonce: Long): String =
+        (nonce and 0xffffffffL).toString(16).padStart(8, '0')
 
     private fun request(id: Long, method: String, params: JSONArray): String =
         JSONObject()

@@ -200,6 +200,10 @@ another thread.
   compiles clean under `-Werror` for arm64 and the library links, but no C test
   assertion has been observed to pass here. The Kotlin SHA-256/midstate path is
   covered by the JVM suite against the same real headers.
+- The nonce in `mining.submit` used to go out as the header's four bytes, which a
+  pool reads as a different number, so every share would have been rejected. The
+  tests expected the same wrong text and passed. It is now the plain hex number,
+  and a test rebuilds block 100000's header from a submit the way a pool does.
 - No socket has been opened against a real pool from this environment. The
   transport, handshake and message handling are covered by unit tests with real
   captured payloads and a real header vector, but not by a live session.

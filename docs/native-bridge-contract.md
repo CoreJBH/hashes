@@ -169,8 +169,12 @@ Human-readable core version, shown in the settings sheet. It is not parsed.
   before returning; Kotlin reuses its arrays between calls.
 - `target` is 32 bytes big-endian. A hash meets it when the digest read
   little-endian is at or below the target.
-- A nonce is 32-bit and wraps; reaching `0xFFFFFFFF` means the extranonce2 space
-  is exhausted, which the UI reports as no share rather than a false positive.
+- A nonce is 32-bit and the walk never wraps. When the count in
+  `nativePollCounters` nears 2^32 the session hands over the same job with a new
+  extranonce2 (`SessionJobs.rollHeader`), so the workers never sit on a header
+  they have finished.
+- A swap clears the found-hash queue. The session drains it first, and the core
+  drops a hash that a worker finishes for the previous header after the swap.
 
 ## Duty cycle
 

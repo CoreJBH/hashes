@@ -1,6 +1,10 @@
 package com.corejbh.hashes.network
 
 import com.corejbh.hashes.TestVectors
+import com.corejbh.hashes.crypto.Hex
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.MessageDigest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -137,7 +141,7 @@ class StratumProtocolTest {
     }
 
     @Test
-    fun `builds a submit request with a little endian nonce`() {
+    fun `builds a submit request with the nonce as a number`() {
         val json = JSONObject(
             StratumProtocol.submit(
                 id = 100,
@@ -154,14 +158,55 @@ class StratumProtocolTest {
         assertEquals("bf", params.getString(1))
         assertEquals("00000001", params.getString(2))
         assertEquals("4d1b2237", params.getString(3))
-        assertEquals("0f2b5710", params.getString(4))
+        assertEquals("10572b0f", params.getString(4))
     }
 
     @Test
-    fun `nonce hex is the four header bytes`() {
-        assertEquals("0f2b5710", StratumProtocol.nonceLittleEndianHex(0x10572b0fL))
-        assertEquals("00000000", StratumProtocol.nonceLittleEndianHex(0))
-        assertEquals("ffffffff", StratumProtocol.nonceLittleEndianHex(0xffffffffL))
+    fun `nonce hex is the number padded to eight digits`() {
+        assertEquals("10572b0f", StratumProtocol.nonceHex(0x10572b0fL))
+        assertEquals("00000000", StratumProtocol.nonceHex(0))
+        assertEquals("0000002a", StratumProtocol.nonceHex(42))
+        assertEquals("ffffffff", StratumProtocol.nonceHex(0xffffffffL))
+    }
+
+    /**
+     * The check a pool makes, written the way pools write it: take the submitted
+     * fields, rebuild the header and hash it. With block 100000's own job and
+     * nonce the result has to be that block's hash.
+     *
+     * The nonce text is parsed as a number and stored little-endian, which is
+     * what public-pool and ckpool do. Nothing here calls the app's own nonce
+     * code, so a wrong byte order in `mining.submit` cannot cancel itself out.
+     */
+    @Test
+    fun `a pool that rebuilds the header from a submit gets the real block hash`() {
+        val params = JSONObject(
+            StratumProtocol.submit(
+                id = 100,
+                user = "bc1qexample.hashes",
+                jobId = "bf",
+                extranonce2Hex = TestVectors.BLOCK_EXTRANONCE2,
+                networkTime = TestVectors.BLOCK_NTIME,
+                nonce = TestVectors.BLOCK_NONCE,
+            )
+        ).getJSONArray("params")
+
+        fun numberField(hex: String): ByteArray = ByteBuffer.allocate(4)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(hex.toLong(16).toInt())
+            .array()
+
+        val header = numberField(TestVectors.BLOCK_VERSION) +
+            Hex.decode(TestVectors.BLOCK_PREV_HASH_FIELD) +
+            Hex.decode(TestVectors.BLOCK_MERKLE_ROOT) +
+            numberField(params.getString(3)) +
+            numberField(TestVectors.BLOCK_NBITS) +
+            numberField(params.getString(4))
+        assertEquals(TestVectors.BLOCK_HEADER, Hex.encode(header))
+
+        val sha256 = MessageDigest.getInstance("SHA-256")
+        val digest = sha256.digest(sha256.digest(header))
+        assertEquals(TestVectors.BLOCK_HASH, Hex.encode(digest.reversedArray()))
     }
 
     @Test

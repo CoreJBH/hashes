@@ -496,6 +496,10 @@ class MiningSession private constructor(context: Context) {
      */
     private fun startJob(job: MiningJob) {
         if (!_state.value.mining) return
+        /* The engine's swap clears its found-hash queue, and the ticker drains it
+         * only once a second, so whatever it holds goes out before the swap. The
+         * pool decides whether a share of the previous job still counts. */
+        drainFoundShares()
         val started = sessionJobs.startJob(job) ?: return
         update {
             it.copy(
@@ -527,6 +531,12 @@ class MiningSession private constructor(context: Context) {
                 if (snapshot.running) {
                     drainFoundShares()
                     observeHashes(snapshot)
+                    if (NonceSpace.isNearlySpent(snapshot, HOUSEKEEPING_MILLIS)) {
+                        /* Every nonce of this header has been tried, or will be
+                         * before the next tick. A new extranonce2 gives the
+                         * workers a fresh header of the same job. */
+                        sessionJobs.rollHeader()
+                    }
                 }
                 thermalGuard.onReading(thermalMonitor.current())
                 val temperature = readTemperature()

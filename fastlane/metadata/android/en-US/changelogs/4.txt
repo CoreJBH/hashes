@@ -1,0 +1,7 @@
+1.0.3
+
+- Shares are now sent to the pool in the format it expects. Before, a pool could refuse every share this app found, a block included.
+- Shares found just before a new job arrived are no longer lost.
+- A fast phone gets new work before it runs out of numbers to try.
+
+Installs over 1.0.2.

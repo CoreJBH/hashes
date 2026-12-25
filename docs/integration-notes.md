@@ -177,10 +177,10 @@ odds line still measures finding a block.
 
 `mining.set_difficulty` often arrives on a job that already runs, so it is
 applied through `engine.updateWork` at once instead of waiting for the next
-`mining.notify`. The header and the extranonce2 stay those the engine is walking,
-so a share found before or after the change goes out with the same job id; only
-the bar moves. The engine's swap restarts its job counters and clears its
-found-hash queue, so the session drains a queued share before it swaps.
+`mining.notify`. The job id stays, and the extranonce2 is rolled: the engine's
+swap restarts its nonce walk, and walking the same header again would send the
+same shares twice. The swap also clears the found-hash queue, so the session
+drains a queued share before every swap, a new job's included.
 
 The fields the earlier pass left open now live in `session/SessionJobs.kt`: one
 lock covers the extranonce, the extranonce2 counter, the pool difficulty and the
@@ -200,6 +200,10 @@ another thread.
   compiles clean under `-Werror` for arm64 and the library links, but no C test
   assertion has been observed to pass here. The Kotlin SHA-256/midstate path is
   covered by the JVM suite against the same real headers.
+- The nonce in `mining.submit` used to go out as the header's four bytes, which a
+  pool reads as a different number, so every share would have been rejected. The
+  tests expected the same wrong text and passed. It is now the plain hex number,
+  and a test rebuilds block 100000's header from a submit the way a pool does.
 - No socket has been opened against a real pool from this environment. The
   transport, handshake and message handling are covered by unit tests with real
   captured payloads and a real header vector, but not by a live session.

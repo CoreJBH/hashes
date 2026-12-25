@@ -5,6 +5,7 @@ import com.corejbh.hashes.engine.EngineSnapshot
 import com.corejbh.hashes.engine.FoundShare
 import com.corejbh.hashes.engine.HashWork
 import com.corejbh.hashes.engine.MiningEngine
+import com.corejbh.hashes.network.BlockAssembler
 import com.corejbh.hashes.network.MiningJob
 import com.corejbh.hashes.network.Target
 import java.math.BigInteger
@@ -112,10 +113,55 @@ class SessionJobsTest {
         val retargeted = engine.updated.single()
         assertEquals(Target.fromDifficulty(0.001), targetOf(retargeted))
         assertEquals(0.001, retargeted.difficulty, 0.0)
-        // Same header and same extranonce2: only the bar the share has to clear moved.
-        assertTrue(running.headerPrefix.contentEquals(retargeted.headerPrefix))
-        assertEquals(running.extranonce2, retargeted.extranonce2)
+        // The same job on a fresh header: the engine restarts its nonce walk, and
+        // walking the old header again would send the same shares twice.
         assertEquals(running.jobId, retargeted.jobId)
+        assertEquals(running.networkTime, retargeted.networkTime)
+        assertNotEquals(running.extranonce2, retargeted.extranonce2)
+        assertFalse(running.headerPrefix.contentEquals(retargeted.headerPrefix))
+    }
+
+    @Test
+    fun `a spent header is rolled within the same job`() {
+        val engine = RecordingEngine()
+        val jobs = open(engine)
+        jobs.onDifficulty(0.001)
+        jobs.startJob(job("7"))
+
+        // The pool moves the extranonce; the running job keeps the one it had.
+        jobs.onExtranonce("ffff", 4)
+        assertTrue(jobs.rollHeader())
+
+        val rolled = engine.updated.single()
+        assertEquals("7", rolled.jobId)
+        assertEquals(Target.fromDifficulty(0.001), targetOf(rolled))
+        assertNotEquals(engine.started.single().extranonce2, rolled.extranonce2)
+        assertTrue(
+            BlockAssembler.headerPrefix(job("7"), TestVectors.BLOCK_EXTRANONCE1, rolled.extranonce2)
+                .contentEquals(rolled.headerPrefix),
+        )
+    }
+
+    @Test
+    fun `nothing is rolled without a running job`() {
+        val engine = RecordingEngine()
+        val jobs = open(engine)
+        assertFalse(jobs.rollHeader())
+        jobs.startJob(job())
+        jobs.stopEngine()
+        assertFalse(jobs.rollHeader())
+        assertTrue(engine.updated.isEmpty())
+    }
+
+    @Test
+    fun `a header counts as spent just before its last nonce`() {
+        fun snapshot(hashes: Long, rate: Double) =
+            EngineSnapshot.IDLE.copy(hashesTried = hashes, hashRate = rate)
+
+        assertFalse(NonceSpace.isNearlySpent(snapshot(0, 100e6), 1_000))
+        assertFalse(NonceSpace.isNearlySpent(snapshot(4_000_000_000, 100e6), 1_000))
+        assertTrue(NonceSpace.isNearlySpent(snapshot(4_200_000_000, 100e6), 1_000))
+        assertTrue(NonceSpace.isNearlySpent(snapshot(1L shl 32, 0.0), 1_000))
     }
 
     @Test
